@@ -31,6 +31,9 @@ import {
 } from "../pi-extension/subagents/session.ts";
 
 import {
+  hcTerminalName,
+  isHcSurface,
+  parseHcRoute,
   parseHerdrRoute,
   selectHerdrSplitPane,
   shellEscape,
@@ -223,6 +226,40 @@ const TOOL_RESULT = {
 };
 
 // --- Tests ---
+
+describe("herdr-core (hc) routing", () => {
+  it("loads a complete space/tab route from shared config", () => {
+    assert.deepEqual(
+      parseHcRoute({ hc: { space: "sp1", tab: "tb1" } }, {}),
+      { space: "sp1", tab: "tb1" },
+    );
+  });
+
+  it("lets environment variables override shared config", () => {
+    assert.deepEqual(
+      parseHcRoute({ hc: { space: "old", tab: "old" } }, { PI_SUBAGENT_HC_SPACE: "sp2", PI_SUBAGENT_HC_TAB: "tb2" }),
+      { space: "sp2", tab: "tb2" },
+    );
+  });
+
+  it("returns null when unconfigured and rejects a partial route", () => {
+    assert.equal(parseHcRoute({ herdr: { workspace: "BC Team", tab: "subagents" } }, {}), null);
+    assert.throws(() => parseHcRoute({ hc: { space: "sp1" } }, {}), /requires both a space and tab/);
+  });
+
+  it("builds valid unique terminal names within 32 characters", () => {
+    const name = hcTerminalName("Basecamp Worker: To-do #123 with a very long title", "abc123");
+    assert.match(name, /^[a-z0-9_-]{1,32}$/);
+    assert.ok(name.endsWith("-abc123"));
+    assert.equal(hcTerminalName("!!!", "x1"), "sub-agent-x1");
+  });
+
+  it("distinguishes hc surfaces from Herdr TUI and tmux panes", () => {
+    assert.equal(isHcSurface("hc:t12"), true);
+    assert.equal(isHcSurface("w3:p1H"), false);
+    assert.equal(isHcSurface("%12"), false);
+  });
+});
 
 describe("dedicated Herdr routing", () => {
   it("loads a complete route from shared config", () => {
@@ -1333,7 +1370,7 @@ describe("subagent discovery", () => {
   it("getToolExtensionPath maps custom tools and skips built-ins", () => {
     assert.equal(testApi.getToolExtensionPath("read"), undefined);
     assert.equal(testApi.getToolExtensionPath("bash"), undefined);
-    assert.ok(testApi.getToolExtensionPath("web_search")?.endsWith("web-search/index.ts"));
+    assert.ok(testApi.getToolExtensionPath("web_fetch")?.endsWith("web-fetch/index.ts"));
     assert.ok(testApi.getToolExtensionPath("safe_bash")?.endsWith("tools/safe-bash.ts"));
     // Spawning tools are registered by this extension itself.
     assert.ok(testApi.getToolExtensionPath("subagent")?.endsWith("index.ts"));
@@ -2693,15 +2730,21 @@ describe("subagent startup delay", () => {
 
     const originalDelay = process.env.PI_SUBAGENT_SHELL_READY_DELAY_MS;
     const originalHerdr = process.env.HERDR_ENV;
+    const originalHc = process.env.HC_TERMINAL_ID;
     delete process.env.PI_SUBAGENT_SHELL_READY_DELAY_MS;
     delete process.env.HERDR_ENV;
+    delete process.env.HC_TERMINAL_ID;
     try {
       assert.equal(testApi.getShellReadyDelayMs(), 500);
+      process.env.HC_TERMINAL_ID = "t1";
+      assert.equal(testApi.getShellReadyDelayMs(), 750, "herdr-core terminals use the Herdr delay");
     } finally {
       if (originalDelay == null) delete process.env.PI_SUBAGENT_SHELL_READY_DELAY_MS;
       else process.env.PI_SUBAGENT_SHELL_READY_DELAY_MS = originalDelay;
       if (originalHerdr == null) delete process.env.HERDR_ENV;
       else process.env.HERDR_ENV = originalHerdr;
+      if (originalHc == null) delete process.env.HC_TERMINAL_ID;
+      else process.env.HC_TERMINAL_ID = originalHc;
     }
   });
 

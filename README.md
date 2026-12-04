@@ -247,3 +247,18 @@ This fork builds on [Amos Blomqvist's tmux fork](https://github.com/amosblomqvis
 ## License
 
 MIT
+
+## herdr-core (Herdr desktop app)
+
+When Pi runs in a herdr-core terminal (`HC_TERMINAL_ID` is set), subagents run in
+independent `hc` terminals (`hc run --no-parent --no-notify`), so a child never
+ends with, or types notes into, its parent. Terminals are labelled
+`herdr.space`/`herdr.tab` so the desktop app shows them in a tab:
+
+```json
+{ "hc": { "space": "<space id>", "tab": "<tab id>" } }
+```
+
+in `~/.config/pi-interactive-subagents/config.json`, or `PI_SUBAGENT_HC_SPACE` /
+`PI_SUBAGENT_HC_TAB`. Without a route, a subagent joins its parent's tab. An
+unknown tab id becomes a new tab. Detection order: Herdr TUI, herdr-core, tmux.

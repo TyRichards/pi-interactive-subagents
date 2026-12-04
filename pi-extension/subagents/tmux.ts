@@ -1,5 +1,5 @@
 /**
- * Terminal-multiplexer surface layer for tmux and Herdr.
+ * Terminal-multiplexer surface layer for tmux, Herdr TUI and herdr-core (`hc`).
  *
  * Everything the extension does to a pane goes through the small API in this
  * file: create/split a pane, type a command into it, read its screen, close
@@ -7,7 +7,8 @@
  * index.ts stays testable without a multiplexer running.
  *
  * tmux panes use ids such as `%12`; Herdr panes use opaque ids such as
- * `w3:p1H`. Creation always targets the parent Pi pane rather than whichever
+ * `w3:p1H`; herdr-core terminals use `hc:t12` (the `hc:` prefix is ours).
+ * Creation always targets the parent Pi pane rather than whichever
  * pane happens to be focused in another client.
  */
 import { execFile, execFileSync } from "node:child_process";
@@ -56,12 +57,20 @@ export function isHerdrAvailable(): boolean {
   );
 }
 
+/**
+ * True when Pi runs in a herdr-core terminal (the Herdr desktop app's runtime).
+ * herdr-core sets `HC_TERMINAL_ID` in every terminal it starts.
+ */
+export function isHcAvailable(): boolean {
+  return !!process.env.HC_TERMINAL_ID && hasCommand(hcBin());
+}
+
 export function isMuxAvailable(): boolean {
-  return isHerdrAvailable() || isTmuxAvailable();
+  return isHerdrAvailable() || isHcAvailable() || isTmuxAvailable();
 }
 
 export function muxSetupHint(): string {
-  return "Start Pi inside Herdr or tmux (`tmux new -A -s pi 'pi'`).";
+  return "Start Pi inside Herdr (TUI or desktop/herdr-core) or tmux (`tmux new -A -s pi 'pi'`).";
 }
 
 function requireMux(): void {
@@ -85,7 +94,118 @@ function runHerdr(args: string[]): any {
 }
 
 function isHerdrSurface(surface: string): boolean {
-  return !surface.startsWith("%");
+  return !surface.startsWith("%") && !isHcSurface(surface);
+}
+
+// ── herdr-core (hc) ──
+
+const HC_SURFACE_PREFIX = "hc:";
+
+function hcBin(): string {
+  return process.env.HC_BIN_PATH || "hc";
+}
+
+export function isHcSurface(surface: string): boolean {
+  return surface.startsWith(HC_SURFACE_PREFIX);
+}
+
+function hcAddress(surface: string): string {
+  return surface.slice(HC_SURFACE_PREFIX.length);
+}
+
+function runHc(args: string[]): any {
+  const output = execFileSync(hcBin(), args, { encoding: "utf8" });
+  if (!output.trim()) return null;
+  try {
+    return JSON.parse(output);
+  } catch {
+    return output;
+  }
+}
+
+export interface HcRoute {
+  space: string;
+  tab: string;
+}
+
+/**
+ * Parse the optional herdr-core route: the Herdr desktop space and tab ids a
+ * subagent terminal is labelled with (`herdr.space` / `herdr.tab`). The desktop
+ * app shows every labelled terminal in that tab; an unknown tab id becomes a
+ * new tab. Environment variables override the shared user config.
+ */
+export function parseHcRoute(
+  rawConfig: unknown,
+  env: NodeJS.ProcessEnv = process.env,
+): HcRoute | null {
+  const config = rawConfig && typeof rawConfig === "object" && !Array.isArray(rawConfig)
+    ? rawConfig as Record<string, unknown>
+    : {};
+  const hc = config.hc && typeof config.hc === "object" && !Array.isArray(config.hc)
+    ? config.hc as Record<string, unknown>
+    : {};
+  const space = (env.PI_SUBAGENT_HC_SPACE ?? hc.space)?.toString().trim();
+  const tab = (env.PI_SUBAGENT_HC_TAB ?? hc.tab)?.toString().trim();
+  if (!space && !tab) return null;
+  if (!space || !tab) {
+    throw new Error(
+      "Dedicated herdr-core subagent routing requires both a space and tab id " +
+      "(PI_SUBAGENT_HC_SPACE/PI_SUBAGENT_HC_TAB or shared config `hc`).",
+    );
+  }
+  return { space, tab };
+}
+
+/** herdr-core terminal names: 1-32 of a-z 0-9 - _, unique among live terminals. */
+export function hcTerminalName(name: string, suffix: string): string {
+  const base = name.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "agent";
+  const tail = `-${suffix.toLowerCase().replace(/[^a-z0-9]+/g, "")}`;
+  return `sub-${base}`.slice(0, 32 - tail.length) + tail;
+}
+
+/** Where a new subagent terminal goes: the configured route, else the parent's own tab. */
+function resolveHcRoute(): HcRoute | null {
+  const route = parseHcRoute(loadSubagentConfig());
+  if (route) return route;
+  try {
+    const parent = runHc(["get", process.env.HC_TERMINAL_ID!, "--json"]);
+    const space = parent?.labels?.["herdr.space"];
+    const tab = parent?.labels?.["herdr.tab"];
+    if (typeof space === "string" && typeof tab === "string") return { space, tab };
+  } catch {
+    // Without a parent route the terminal still runs; the desktop app just won't show it.
+  }
+  return null;
+}
+
+/**
+ * Start an independent shell terminal for a subagent. `--no-parent` mirrors a
+ * Herdr TUI pane: the child is not tied to the parent Pi's lifetime and hc never
+ * types notes about it into the parent's prompt. The command is sent afterwards
+ * with `sendCommand`, exactly like the tmux and Herdr TUI backends.
+ */
+function createHcSurface(name: string): string {
+  const route = resolveHcRoute();
+  const args = [
+    "run",
+    "--bg",
+    "--json",
+    "--no-parent",
+    "--no-notify",
+    "--name",
+    hcTerminalName(name, `${process.pid.toString(36)}${Date.now().toString(36).slice(-4)}`),
+    "--cwd",
+    process.cwd(),
+    "--label",
+    `pi.subagent=${name}`,
+  ];
+  if (route) args.push("--label", `herdr.space=${route.space}`, "--label", `herdr.tab=${route.tab}`);
+  const response = runHc(args);
+  const address = response?.address;
+  if (typeof address !== "string" || !address) {
+    throw new Error(`Unexpected hc run response: ${JSON.stringify(response)}`);
+  }
+  return `${HC_SURFACE_PREFIX}${address}`;
 }
 
 // ── Shell helpers ──
@@ -152,7 +272,7 @@ export function parseHerdrRoute(
   return { workspace, tab };
 }
 
-function loadHerdrRoute(): HerdrRoute | null {
+function loadSubagentConfig(): unknown {
   const configPath = process.env.PI_SUBAGENT_CONFIG_PATH || join(
     process.env.XDG_CONFIG_HOME || join(homedir(), ".config"),
     "pi-interactive-subagents",
@@ -167,7 +287,11 @@ function loadHerdrRoute(): HerdrRoute | null {
       throw new Error(`Invalid interactive-subagents config ${configPath}: ${detail}`);
     }
   }
-  return parseHerdrRoute(rawConfig);
+  return rawConfig;
+}
+
+function loadHerdrRoute(): HerdrRoute | null {
+  return parseHerdrRoute(loadSubagentConfig());
 }
 
 /** Choose the largest current pane so a shared dynamic tab stays balanced. */
@@ -479,6 +603,7 @@ function createHerdrSurface(name: string): string {
 export function createSurface(name: string): string {
   requireMux();
   if (isHerdrAvailable()) return createHerdrSurface(name);
+  if (isHcAvailable()) return createHcSurface(name);
   return createSurfaceSplit(name, "right", process.env.TMUX_PANE);
 }
 
@@ -504,6 +629,9 @@ export function createSurfaceSplit(
     renameHerdrSurface(pane, name);
     return pane;
   }
+
+  // herdr-core terminals are placed by the desktop app; direction does not apply.
+  if (isHcAvailable()) return createHcSurface(name);
 
   const args = ["split-window", "-d"];
   if (direction === "left" || direction === "right") {
@@ -535,6 +663,10 @@ export function createSurfaceSplit(
  */
 export function sendCommand(surface: string, command: string): void {
   requireMux();
+  if (isHcSurface(surface)) {
+    runHc(["send", hcAddress(surface), command]);
+    return;
+  }
   if (isHerdrSurface(surface)) {
     runHerdr(["pane", "run", surface, command]);
     return;
@@ -586,6 +718,11 @@ export function sendLongCommand(
  */
 export function readScreen(surface: string, lines = 50): string {
   requireMux();
+  if (isHcSurface(surface)) {
+    return execFileSync(hcBin(), ["read", hcAddress(surface), "--lines", String(Math.max(1, lines))], {
+      encoding: "utf8",
+    });
+  }
   if (isHerdrSurface(surface)) {
     return execFileSync(
       herdrBin(),
@@ -605,10 +742,13 @@ export function readScreen(surface: string, lines = 50): string {
  */
 export async function readScreenAsync(surface: string, lines = 50): Promise<string> {
   requireMux();
-  const command = isHerdrSurface(surface) ? herdrBin() : "tmux";
-  const args = isHerdrSurface(surface)
-    ? ["pane", "read", surface, "--source", "recent-unwrapped", "--lines", String(Math.max(1, lines))]
-    : ["capture-pane", "-p", "-t", surface, "-S", `-${Math.max(1, lines)}`];
+  const count = String(Math.max(1, lines));
+  const command = isHcSurface(surface) ? hcBin() : isHerdrSurface(surface) ? herdrBin() : "tmux";
+  const args = isHcSurface(surface)
+    ? ["read", hcAddress(surface), "--lines", count]
+    : isHerdrSurface(surface)
+      ? ["pane", "read", surface, "--source", "recent-unwrapped", "--lines", count]
+      : ["capture-pane", "-p", "-t", surface, "-S", `-${count}`];
   const { stdout } = await execFileAsync(command, args, { encoding: "utf8" });
   return stdout;
 }
@@ -618,6 +758,20 @@ export async function readScreenAsync(surface: string, lines = 50): Promise<stri
  */
 export function closeSurface(surface: string): void {
   requireMux();
+  if (isHcSurface(surface)) {
+    const address = hcAddress(surface);
+    try {
+      runHc(["kill", address, "--json"]);
+    } catch {
+      // Already finished; removal below still clears the record.
+    }
+    try {
+      runHc(["rm", address, "--json"]);
+    } catch {
+      // Still shutting down or already removed; the desktop pane closes on exit.
+    }
+    return;
+  }
   if (isHerdrSurface(surface)) {
     runHerdr(["pane", "close", surface]);
     return;

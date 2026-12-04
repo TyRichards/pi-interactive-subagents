@@ -601,7 +601,7 @@ function widgetIcon(kind: StatusSnapshot["kind"]): string {
 function getShellReadyDelayMs(): number {
   const raw = process.env.PI_SUBAGENT_SHELL_READY_DELAY_MS?.trim();
   const parsed = raw ? Number.parseInt(raw, 10) : Number.NaN;
-  const defaultDelay = process.env.HERDR_ENV === "1" ? 750 : 500;
+  const defaultDelay = process.env.HERDR_ENV === "1" || process.env.HC_TERMINAL_ID ? 750 : 500;
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : defaultDelay;
 }
 
@@ -610,7 +610,7 @@ function muxUnavailableResult() {
     content: [
       {
         type: "text" as const,
-        text: `Subagents require Herdr or tmux. ${muxSetupHint()}`,
+        text: `Subagents require Herdr (TUI or desktop) or tmux. ${muxSetupHint()}`,
       },
     ],
     details: { error: "supported multiplexer not available" },
@@ -1816,7 +1816,7 @@ async function spawnDetachedForRuntime(
 
   const permissionError = spawnPermissionError(params);
   if (permissionError) throw new Error(permissionError.message);
-  if (!isMuxAvailable()) throw new Error(`Subagents require Herdr or tmux. ${muxSetupHint()}`);
+  if (!isMuxAvailable()) throw new Error(`Subagents require Herdr (TUI or desktop) or tmux. ${muxSetupHint()}`);
   if (!ctx.sessionManager.getSessionFile()) {
     throw new Error("No session file. Start pi with a persistent session to use subagents.");
   }
