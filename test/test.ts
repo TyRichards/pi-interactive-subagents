@@ -1334,7 +1334,7 @@ describe("subagent discovery", () => {
       assert.ok(worker, "expected bundled basecamp-worker to be discoverable");
       assert.equal(worker.model, undefined, "basecamp-worker should inherit the parent model");
       assert.equal(worker.thinking, "high");
-      assert.equal(worker.tools, "read, write, edit, bash, web_search, web_fetch");
+      assert.equal(worker.tools, "read, write, edit, bash, web_fetch");
       assert.equal(worker.skills, "basecamp-agent, basecamp");
       assert.equal(worker.systemPromptMode, "append");
       assert.equal(worker.autoExit, true);
@@ -2963,5 +2963,14 @@ describe("tmux.ts", () => {
       // Inside single quotes, everything is literal
       assert.ok(escaped.includes("$world"));
     });
+  });
+});
+
+describe("child extensions for restricted subagents", () => {
+  it("reads config and lets the environment override it", async () => {
+    const { parseChildExtensions } = await import("../pi-extension/subagents/tmux.ts");
+    assert.deepEqual(parseChildExtensions({ childExtensions: ["/a/provider", " ", 3] }, {}), ["/a/provider"]);
+    assert.deepEqual(parseChildExtensions({ childExtensions: ["/a"] }, { PI_SUBAGENT_CHILD_EXTENSIONS: "/x:/y" }), ["/x", "/y"]);
+    assert.deepEqual(parseChildExtensions({}, {}), []);
   });
 });

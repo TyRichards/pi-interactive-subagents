@@ -123,6 +123,22 @@ function runHc(args: string[]): any {
   }
 }
 
+/**
+ * Extensions every restricted subagent must load even under `--no-extensions`,
+ * such as a model-provider extension (e.g. `claude-sdk`). Without them a child
+ * inheriting an extension-provided model fails at startup ("model not found").
+ * `PI_SUBAGENT_CHILD_EXTENSIONS` (path-delimited) overrides config `childExtensions`.
+ */
+export function parseChildExtensions(rawConfig: unknown, env: NodeJS.ProcessEnv = process.env): string[] {
+  const fromEnv = env.PI_SUBAGENT_CHILD_EXTENSIONS;
+  if (fromEnv !== undefined) return fromEnv.split(/[:;]/).map((p) => p.trim()).filter(Boolean);
+  const config = rawConfig && typeof rawConfig === "object" && !Array.isArray(rawConfig)
+    ? rawConfig as Record<string, unknown>
+    : {};
+  const list = config.childExtensions;
+  return Array.isArray(list) ? list.filter((p): p is string => typeof p === "string" && p.trim() !== "").map((p) => p.trim()) : [];
+}
+
 export interface HcRoute {
   space: string;
   tab: string;
@@ -272,7 +288,7 @@ export function parseHerdrRoute(
   return { workspace, tab };
 }
 
-function loadSubagentConfig(): unknown {
+export function loadSubagentConfig(): unknown {
   const configPath = process.env.PI_SUBAGENT_CONFIG_PATH || join(
     process.env.XDG_CONFIG_HOME || join(homedir(), ".config"),
     "pi-interactive-subagents",

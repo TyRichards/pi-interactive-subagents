@@ -1,7 +1,7 @@
 ---
 name: basecamp-worker
 description: Executes one Basecamp assignment autonomously in an isolated session
-tools: read, write, edit, bash, web_search, web_fetch
+tools: read, write, edit, bash, web_fetch
 skills: basecamp-agent, basecamp
 thinking: high
 system-prompt: append

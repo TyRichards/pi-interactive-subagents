@@ -24,6 +24,8 @@ import {
   closeSurface,
   shellEscape,
   readScreen,
+  loadSubagentConfig,
+  parseChildExtensions,
 } from "./tmux.ts";
 
 import {
@@ -980,6 +982,10 @@ function applySandboxToParts(
     for (const tool of loadout.toolAllowlist.split(",")) {
       const extPath = getToolExtensionPath(tool);
       if (extPath && existsSync(extPath)) extPaths.add(extPath);
+    }
+    // Model providers and other required extensions (config `childExtensions`).
+    for (const extPath of parseChildExtensions(loadSubagentConfig())) {
+      if (existsSync(extPath)) extPaths.add(extPath);
     }
     for (const extPath of extPaths) {
       parts.push("-e", shellEscape(extPath));

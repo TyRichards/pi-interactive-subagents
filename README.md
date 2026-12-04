@@ -262,3 +262,15 @@ ends with, or types notes into, its parent. Terminals are labelled
 in `~/.config/pi-interactive-subagents/config.json`, or `PI_SUBAGENT_HC_SPACE` /
 `PI_SUBAGENT_HC_TAB`. Without a route, a subagent joins its parent's tab. An
 unknown tab id becomes a new tab. Detection order: Herdr TUI, herdr-core, tmux.
+
+### Extensions every restricted subagent needs
+
+Agents with a `tools:` allowlist launch with `--no-extensions`. If the parent's
+model comes from an extension (for example the `claude-sdk` provider), list that
+extension so children can load the model:
+
+```json
+{ "childExtensions": ["/path/to/provider-extension"] }
+```
+
+`PI_SUBAGENT_CHILD_EXTENSIONS` (colon-separated) overrides it.
